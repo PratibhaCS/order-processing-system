@@ -1,0 +1,16 @@
+# Build output
+/order-api
+
+# Test coverage
+coverage.out
+coverage.html
+
+# Environment
+.env
+
+# IDE
+.idea/
+.vscode/
+
+# OS
+.DS_Store
