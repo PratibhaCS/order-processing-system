@@ -130,23 +130,6 @@ go test -tags integration ./internal/repository/...
 
 These verify row locking, status transitions, `SKIP LOCKED` behaviour and concurrent cancellation/worker races against a real database.
 
-## Scaling considerations
-
-The current implementation is designed for a single-instance deployment. The following changes would be needed to scale:
-
-1. **Horizontal API scaling:** the API is stateless so multiple instances can run behind a load balancer. The database connection pool (`SetMaxOpenConns(25)`) is per-instance — tune based on PostgreSQL's `max_connections`.
-
-2. **Worker scaling:** the worker uses `FOR UPDATE SKIP LOCKED` so multiple instances can run safely in parallel — each claims a different batch of pending rows. No additional coordination is needed.
-
-3. **Batch processing:** `ProcessPending` already processes in batches of 100 rows per transaction. For very high order volumes, reduce the worker interval or run multiple worker instances to drain the queue faster.
-
-4. **Database read replicas:** `List` and `Get` are read-only and could be routed to a read replica to reduce load on the primary. GORM supports this via `ConnPool`.
-
-5. **Pagination at scale:** `OFFSET`-based pagination degrades on large tables as the DB must scan and discard rows. At scale, switch to cursor-based pagination (paginate by `created_at` + `id`) using the composite index `idx_orders_status_created`.
-
-6. **Caching:** frequently read orders (e.g. by customer dashboard) could be cached in Redis with invalidation on status change, avoiding repeated DB hits.
-
-7. **Observability:** add Prometheus metrics (request latency, worker batch size, error rates) and distributed tracing before scaling out — blind scaling makes debugging harder.
 
 ## Design decisions and trade-offs
 
@@ -165,11 +148,29 @@ The assignment encourages AI-assisted development. The following reflects the to
 - **Claude (Anthropic):** discuss requirements, architecture, API contracts, edge cases, scaffold packages, generate handlers/tests, navigate and refactor code, explain unfamiliar sections, and review generated code.
 - **Human review:** verified every generated change, ran formatting/tests, inspected SQL and validated business rules. AI output was treated as a draft, not proof of correctness.
 
-Issues found during review & fixes:
+## Issues found during review & fixes:
 
 - **Cancellation race:** a naive read-then-update can allow cancellation and worker promotion to race. Corrected by locking the order row in a transaction and checking status while holding the lock.
 - **Floating-point totals:** using `float64` for money can introduce rounding errors. Corrected by storing integer minor units.
 - **Client-controlled totals:** trusting a submitted total permits tampering. Corrected by calculating it from line items in the service.
 - **Invalid transitions:** a generic status update can skip lifecycle steps. Corrected by an explicit transition table.
 - **Missing/weak tests:** happy-path-only tests miss invalid quantities and lifecycle rules. Corrected by adding negative tests and recommending PostgreSQL integration tests for locking behavior.
+
+## Scaling considerations
+
+The current implementation is designed for a single-instance deployment. The following changes would be needed to scale:
+
+1. **Horizontal API scaling:** the API is stateless so multiple instances can run behind a load balancer. The database connection pool (`SetMaxOpenConns(25)`) is per-instance — tune based on PostgreSQL's `max_connections`.
+
+2. **Worker scaling:** the worker uses `FOR UPDATE SKIP LOCKED` so multiple instances can run safely in parallel — each claims a different batch of pending rows. No additional coordination is needed.
+
+3. **Batch processing:** `ProcessPending` already processes in batches of 100 rows per transaction. For very high order volumes, reduce the worker interval or run multiple worker instances to drain the queue faster.
+
+4. **Database read replicas:** `List` and `Get` are read-only and could be routed to a read replica to reduce load on the primary. GORM supports this via `ConnPool`.
+
+5. **Pagination at scale:** `OFFSET`-based pagination degrades on large tables as the DB must scan and discard rows. At scale, switch to cursor-based pagination (paginate by `created_at` + `id`) using the composite index `idx_orders_status_created`.
+
+6. **Caching:** frequently read orders (e.g. by customer dashboard) could be cached in Redis with invalidation on status change, avoiding repeated DB hits.
+
+7. **Observability:** add Prometheus metrics (request latency, worker batch size, error rates) and distributed tracing before scaling out — blind scaling makes debugging harder.
 
